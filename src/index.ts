@@ -161,6 +161,12 @@ function validateNumber(input: unknown, name: string, min: number): asserts inpu
 	}
 }
 
+function validateObject(input: unknown, name: string): asserts input is object {
+	if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+		throw new InvalidArgTypeError(name, 'Object', input);
+	}
+}
+
 function validateAbortSignal(input: unknown): asserts input is AbortSignal | undefined {
 	// Duck-typed like Node, so polyfilled and cross-realm signals pass
 	if (input !== undefined && (input === null || typeof input !== 'object' || !('aborted' in input))) {
@@ -1064,6 +1070,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		eventName: string | symbol,
 		options: AbortableMethods = {},
 	) {
+		validateObject(options, 'options');
 		const signal = options?.signal;
 		validateAbortSignal(signal);
 
@@ -1142,6 +1149,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		eventName: string | symbol,
 		options: AbortableMethods = {},
 	): AsyncGenerator<any[], void> {
+		validateObject(options, 'options');
 		const signal = options?.signal;
 		validateAbortSignal(signal);
 
