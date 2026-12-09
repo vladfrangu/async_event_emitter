@@ -1040,7 +1040,7 @@ function handleMaybeAsync(emitter: AsyncEventEmitter<any>, result: any) {
 
 		if (typeof fin === 'function') {
 			const promiseId = String(++emitter['_wrapperId']);
-			emitter['_internalPromiseMap'].set(promiseId, result);
+			emitter['_internalPromiseMap'].set(promiseId, handledPromise);
 			fin.call(handledPromise, function final() {
 				emitter['_internalPromiseMap'].delete(promiseId);
 			});
