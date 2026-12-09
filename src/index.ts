@@ -1038,6 +1038,23 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		}
 	}
 
+	/**
+	 * Returns the max listeners limit of an emitter.
+	 * Unlike Node.js, `EventTarget`s are not supported, as they have no such limit outside of Node.js
+	 */
+	public static getMaxListeners(emitter: { getMaxListeners(): number }): number {
+		if (typeof emitter?.getMaxListeners !== 'function') {
+			throw new InvalidArgTypeError(
+				'emitter',
+				'EventEmitter',
+				emitter,
+				'The "emitter" argument must be an event emitter with a "getMaxListeners" method',
+			);
+		}
+
+		return emitter.getMaxListeners();
+	}
+
 	public static listenerCount<
 		EventMap extends {},
 		EventName extends PropertyKey = keyof EventMap | keyof AsyncEventEmitterPredefinedEvents,
