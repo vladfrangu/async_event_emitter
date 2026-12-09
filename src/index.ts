@@ -386,11 +386,14 @@ let defaultMaxListeners = 10;
 // Registry symbol, so duplicate copies of the package (CJS + ESM) share it. Node's own symbol is not shareable.
 const kErrorMonitor: unique symbol = Symbol.for('async-event-emitter.ts-error-monitor');
 
+const kRejection = Symbol.for('nodejs.rejection');
+
 let defaultCaptureRejections = true;
 
 export interface AsyncEventEmitterOptions {
 	/**
-	 * Whether rejections from async listeners are caught and routed to the `error` event.
+	 * Whether rejections from async listeners are caught and routed to the {@link AsyncEventEmitter.captureRejectionSymbol} method,
+	 * or to the `error` event when the emitter has no such method.
 	 * When `false`, returned promises are left untouched, so {@link AsyncEventEmitter.waitForAllListenersToComplete} does not track them.
 	 *
 	 * @default AsyncEventEmitter.captureRejections
@@ -437,6 +440,11 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			this[kCapturePromiseRejections] = capture;
 		}
 	}
+
+	/**
+	 * When defined and `captureRejections` is on, called with a listener's rejection instead of emitting `error`.
+	 */
+	public [kRejection]?(error: unknown, eventName: string | symbol, ...args: any[]): void;
 
 	public addListener<K extends keyof Events | keyof AsyncEventEmitterPredefinedEvents>(
 		eventName: K,
@@ -807,7 +815,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			const result = handlers.apply(this, args);
 
 			if (result !== undefined && result !== null) {
-				handleMaybeAsync(this, result);
+				handleMaybeAsync(this, result, eventName, args);
 			}
 		} else {
 			// on/removeListener copy the array while this is above 0, so it is safe to iterate it directly
@@ -819,7 +827,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 					const result = handlers[i].apply(this, args);
 
 					if (result !== undefined && result !== null) {
-						handleMaybeAsync(this, result);
+						handleMaybeAsync(this, result, eventName, args);
 					}
 				}
 			} finally {
@@ -1009,6 +1017,11 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 	 * They do not count as error handlers, so an `'error'` emit without a regular listener still throws.
 	 */
 	public static readonly errorMonitor: typeof kErrorMonitor = kErrorMonitor;
+
+	/**
+	 * `Symbol.for('nodejs.rejection')`, the same symbol Node.js uses.
+	 */
+	public static readonly captureRejectionSymbol: typeof kRejection = kRejection;
 
 	public static listenerCount<
 		EventMap extends {},
@@ -1337,7 +1350,7 @@ function validateBoolean(value: unknown, name: string): asserts value is boolean
 	}
 }
 
-function handleMaybeAsync(emitter: AsyncEventEmitter<any>, result: any) {
+function handleMaybeAsync(emitter: AsyncEventEmitter<any>, result: any, eventName: string | symbol, args: any[]) {
 	if (!emitter[kCapturePromiseRejections]) {
 		return;
 	}
@@ -1351,7 +1364,7 @@ function handleMaybeAsync(emitter: AsyncEventEmitter<any>, result: any) {
 		if (typeof the === 'function') {
 			handledPromise = the.call(result, undefined, (error: any) => {
 				// Emit on next tick
-				emitErrorFromRejectionHandler(emitter, error);
+				emitErrorFromRejectionHandler(emitter, error, eventName, args);
 			});
 		}
 
@@ -1367,9 +1380,19 @@ function handleMaybeAsync(emitter: AsyncEventEmitter<any>, result: any) {
 	}
 }
 
-function emitErrorFromRejectionHandler(emitter: AsyncEventEmitter<any>, error: any) {
+function emitErrorFromRejectionHandler(
+	emitter: AsyncEventEmitter<any>,
+	error: any,
+	eventName: string | symbol,
+	args: any[],
+) {
 	// Emit on next tick
 	setTimeout(() => {
+		if (typeof emitter[kRejection] === 'function') {
+			emitter[kRejection](error, eventName, ...args);
+			return;
+		}
+
 		const previous = emitter[kCapturePromiseRejections];
 		try {
 			emitter[kCapturePromiseRejections] = false;
