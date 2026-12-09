@@ -293,6 +293,8 @@ const brandSymbol = Symbol.for('async-event-emitter.ts-brand');
 
 const kCapturePromiseRejections = Symbol.for('async-event-emitter.ts-capture-promise-rejections');
 
+let defaultMaxListeners = 10;
+
 export class AsyncEventEmitter<Events extends {} = {}> {
 	/**
 	 * This field doesn't actually exist, it's just a way to make TS properly infer the events from classes that extend AsyncEventEmitter
@@ -304,7 +306,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 	} as Record<keyof Events | keyof AsyncEventEmitterPredefinedEvents, Listener | InternalEventMap>;
 
 	private _eventCount = 0;
-	private _maxListeners = 10;
+	private _maxListeners?: number;
 	private _internalPromiseMap: Map<string, Promise<void>> = new Map();
 	private _wrapperId = 0n;
 
@@ -541,7 +543,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 	}
 
 	public getMaxListeners(): number {
-		return this._maxListeners;
+		return this._maxListeners ?? defaultMaxListeners;
 	}
 
 	public listeners<K extends keyof Events | keyof AsyncEventEmitterPredefinedEvents>(
@@ -815,7 +817,9 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 
 		const existingWarnedAboutMaxListeners = Reflect.get(existing, '_hasWarnedAboutMaxListeners') as boolean;
 
-		if (this._maxListeners > 0 && existing.length > this._maxListeners && !existingWarnedAboutMaxListeners) {
+		const maxListeners = this._maxListeners ?? defaultMaxListeners;
+
+		if (maxListeners > 0 && existing.length > maxListeners && !existingWarnedAboutMaxListeners) {
 			Reflect.set(existing, '_hasWarnedAboutMaxListeners', true);
 			const warningMessage = [
 				`Possible AsyncEventEmitter memory leak detected. ${existing.length} ${String(
@@ -847,6 +851,18 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		state.wrapFn = wrapped;
 
 		return wrapped as Listener;
+	}
+
+	/**
+	 * The max listeners limit of every emitter that hasn't called `setMaxListeners`
+	 */
+	public static get defaultMaxListeners(): number {
+		return defaultMaxListeners;
+	}
+
+	public static set defaultMaxListeners(n: number) {
+		validateNumber(n, 'defaultMaxListeners', 0);
+		defaultMaxListeners = n;
 	}
 
 	public static listenerCount<
