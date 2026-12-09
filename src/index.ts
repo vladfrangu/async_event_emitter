@@ -1470,3 +1470,7 @@ function emitErrorFromRejectionHandler(
 		}
 	}, 0);
 }
+
+// The statics never read `this`
+// eslint-disable-next-line @typescript-eslint/unbound-method
+export const { once, on, listenerCount } = AsyncEventEmitter;
