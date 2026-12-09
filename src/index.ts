@@ -838,11 +838,14 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		return true;
 	}
 
-	public listenerCount<K extends keyof Events | keyof AsyncEventEmitterPredefinedEvents>(eventName: K): number;
+	public listenerCount<K extends keyof Events | keyof AsyncEventEmitterPredefinedEvents>(
+		eventName: K,
+		listener?: AsyncEventEmitterListenerForEvent<AsyncEventEmitter<Events>, K>,
+	): number;
 
-	public listenerCount(eventName: string | symbol): number;
+	public listenerCount(eventName: string | symbol, listener?: (...args: any[]) => void): number;
 
-	public listenerCount(eventName: string | symbol): number {
+	public listenerCount(eventName: string | symbol, listener?: (...args: any[]) => void): number {
 		const events = this._events;
 
 		if (events === undefined) {
@@ -851,11 +854,25 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 
 		const eventListeners = events[eventName];
 
-		if (typeof eventListeners === 'function') {
-			return 1;
+		if (eventListeners === undefined) {
+			return 0;
 		}
 
-		return eventListeners?.length ?? 0;
+		const list = typeof eventListeners === 'function' ? [eventListeners] : eventListeners;
+
+		if (listener === undefined || listener === null) {
+			return list.length;
+		}
+
+		let matching = 0;
+
+		for (const registered of list) {
+			if (registered === listener || registered.listener === listener) {
+				matching++;
+			}
+		}
+
+		return matching;
 	}
 
 	public prependListener<K extends keyof Events | keyof AsyncEventEmitterPredefinedEvents>(
