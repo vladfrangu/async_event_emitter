@@ -657,6 +657,11 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			existing.push(wrappedListener);
 		}
 
+		// A lone listener is stored as a function, whose length is its arity
+		if (typeof existing === 'function') {
+			return;
+		}
+
 		const existingWarnedAboutMaxListeners = Reflect.get(existing, '_hasWarnedAboutMaxListeners') as boolean;
 
 		if (this._maxListeners > 0 && existing.length > this._maxListeners && !existingWarnedAboutMaxListeners) {
