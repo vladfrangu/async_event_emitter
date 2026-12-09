@@ -444,7 +444,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		__proto__: null,
 	} as Record<keyof Events | keyof AsyncEventEmitterPredefinedEvents, Listener | InternalEventMap>;
 
-	private _eventCount = 0;
+	private _eventsCount = 0;
 	private _maxListeners?: number;
 	private _internalPromiseMap: Map<string, Promise<void>> = new Map();
 	private _wrapperId = 0n;
@@ -536,7 +536,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		}
 
 		if (eventList === listener || (eventList as Listener).listener === listener) {
-			if (--this._eventCount === 0) {
+			if (--this._eventsCount === 0) {
 				this._events = { __proto__: null } as Record<
 					keyof Events | keyof AsyncEventEmitterPredefinedEvents,
 					Listener | InternalEventMap
@@ -574,7 +574,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 
 			if (eventList.length === 0) {
 				delete events[eventName];
-				--this._eventCount;
+				--this._eventsCount;
 			} else if (eventList.length === 1) {
 				[events[eventName]] = eventList;
 			}
@@ -609,9 +609,9 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 					keyof Events | keyof AsyncEventEmitterPredefinedEvents,
 					InternalEventMap
 				>;
-				this._eventCount = 0;
+				this._eventsCount = 0;
 			} else if (events[event] !== undefined) {
-				if (--this._eventCount === 0) {
+				if (--this._eventsCount === 0) {
 					this._events = { __proto__: null } as Record<
 						keyof Events | keyof AsyncEventEmitterPredefinedEvents,
 						InternalEventMap
@@ -638,7 +638,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 				keyof Events | keyof AsyncEventEmitterPredefinedEvents,
 				InternalEventMap
 			>;
-			this._eventCount = 0;
+			this._eventsCount = 0;
 
 			return this;
 		}
@@ -906,7 +906,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 	}
 
 	public eventNames(): (string | symbol)[] & (keyof AsyncEventEmitterPredefinedEvents)[] & (keyof Events)[] {
-		return this._eventCount > 0 ?
+		return this._eventsCount > 0 ?
 				(Reflect.ownKeys(this._events) as (string | symbol)[] &
 					(keyof AsyncEventEmitterPredefinedEvents)[] &
 					(keyof Events)[])
@@ -941,7 +941,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		if (existing === undefined) {
 			// eslint-disable-next-line no-multi-assign
 			existing = this._events[eventName] = wrappedListener;
-			++this._eventCount;
+			++this._eventsCount;
 		} else if (typeof existing === 'function') {
 			// Adding the second element, need to change to array.
 			const list = (prepend ? [wrappedListener, existing] : [existing, wrappedListener]) as InternalEventMap;
