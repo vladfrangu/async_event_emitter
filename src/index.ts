@@ -743,7 +743,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 				emitter.removeListener(eventName, resolver);
 
 				if (signal) {
-					eventTargetAgnosticRemoveListener(emitter, eventName, abortListener);
+					eventTargetAgnosticRemoveListener(signal, 'abort', abortListener);
 				}
 
 				reject(err);
