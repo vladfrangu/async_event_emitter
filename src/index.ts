@@ -151,6 +151,16 @@ function validateListener(input: unknown): asserts input is (...args: unknown[])
 	}
 }
 
+function validateNumber(input: unknown, name: string, min: number): asserts input is number {
+	if (typeof input !== 'number') {
+		throw new InvalidArgTypeError(name, 'number', input);
+	}
+
+	if (input < min || Number.isNaN(input)) {
+		throw new OutOfRangeError(name, `>= ${min}`, input);
+	}
+}
+
 function validateAbortSignal(input: unknown): asserts input is AbortSignal | undefined {
 	// Only validate that the signal is a signal if its defined
 	if (input && !(input instanceof AbortSignal)) {
@@ -524,14 +534,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 	}
 
 	public setMaxListeners(n: number): this {
-		if (typeof n !== 'number' || n < 0 || Number.isNaN(n)) {
-			throw new OutOfRangeError(
-				'n',
-				'a non-negative number',
-				n,
-				`Expected to get a non-negative number for "setMaxListeners", got ${n} instead`,
-			);
-		}
+		validateNumber(n, 'setMaxListeners', 0);
 
 		this._maxListeners = n;
 
