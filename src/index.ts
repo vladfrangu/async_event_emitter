@@ -1158,25 +1158,25 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 	>(
 		emitter: AsyncEventEmitter<EventMap>,
 		eventName: EventName,
-		options?: AbortableMethods,
+		options?: AsyncEventEmitterOnOptions,
 	): AsyncGenerator<GetAsyncEventEmitterEventParameters<AsyncEventEmitter<EventMap>, EventName>, void>;
 
 	public static on(
 		emitter: AsyncEventEmitter<any>,
 		eventName: string | symbol,
-		options?: AbortableMethods,
+		options?: AsyncEventEmitterOnOptions,
 	): AsyncGenerator<any[], void>;
 
 	public static on(
 		emitter: EventTargetLike,
 		eventName: string,
-		options?: AbortableMethods,
+		options?: AsyncEventEmitterOnOptions,
 	): AsyncGenerator<any[], void>;
 
 	public static on(
 		emitter: AsyncEventEmitter<any> | EventTargetLike,
 		eventName: string | symbol,
-		options: AbortableMethods = {},
+		options: AsyncEventEmitterOnOptions = {},
 	): AsyncGenerator<any[], void> {
 		validateObject(options, 'options');
 		const signal = options?.signal;
@@ -1190,6 +1190,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		const unconsumedPromises: { resolve: (value?: unknown) => void; reject: (reason?: unknown) => void }[] = [];
 		let error: unknown = null;
 		let finished = false;
+		const closeEvents = options?.close ?? [];
 
 		const abortListener = () => {
 			errorHandler(new AbortError(undefined, { cause: getReason(signal) }));
@@ -1207,6 +1208,9 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		const closeHandler = () => {
 			eventTargetAgnosticRemoveListener(emitter, eventName, eventHandler);
 			eventTargetAgnosticRemoveListener(emitter, 'error', errorHandler);
+			for (const closeEvent of closeEvents) {
+				eventTargetAgnosticRemoveListener(emitter, closeEvent, closeEventHandler);
+			}
 
 			if (signal) {
 				eventTargetAgnosticRemoveListener(signal, 'abort', abortListener);
@@ -1220,6 +1224,10 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			}
 
 			return Promise.resolve(doneResult);
+		};
+
+		const closeEventHandler = () => {
+			void closeHandler();
 		};
 
 		const errorHandler = (err: unknown) => {
@@ -1289,6 +1297,10 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		// An EventTarget has no 'error' semantics, so only emitters get the listener
 		if (eventName !== 'error' && typeof (emitter as AsyncEventEmitter<any>).on === 'function') {
 			eventTargetAgnosticAddListener(emitter, 'error', errorHandler);
+		}
+
+		for (const closeEvent of closeEvents) {
+			eventTargetAgnosticAddListener(emitter, closeEvent, closeEventHandler);
 		}
 
 		if (signal) {
@@ -1365,6 +1377,13 @@ export interface AbortableMethods {
 export interface EventTargetLike {
 	addEventListener(type: string, listener: (...args: any[]) => void, options?: { once?: boolean }): void;
 	removeEventListener(type: string, listener: (...args: any[]) => void): void;
+}
+
+export interface AsyncEventEmitterOnOptions extends AbortableMethods {
+	/**
+	 * Names of events that end the iteration
+	 */
+	close?: readonly (string | symbol)[];
 }
 
 // @ts-ignore Not all paths returning is fine just fine:tm:
