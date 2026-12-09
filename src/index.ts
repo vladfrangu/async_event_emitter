@@ -2,9 +2,152 @@
 /* eslint-disable @typescript-eslint/dot-notation */
 import { inspect } from 'node-inspect-extracted';
 
+// Inspired from https://github.com/nodejs/node/blob/v26.15.0/lib/internal/errors.js
+const kTypes = ['string', 'function', 'number', 'object', 'Function', 'Object', 'boolean', 'bigint', 'symbol'];
+const classRegExp = /^(?:[A-Z][\da-z]*)+$/;
+
+function formatList(list: string[]) {
+	if (list.length < 3) {
+		return list.join(' or ');
+	}
+
+	return `${list.slice(0, -1).join(', ')}, or ${list[list.length - 1]}`;
+}
+
+function determineSpecificType(value: unknown) {
+	if (value === null || value === undefined) {
+		return String(value);
+	}
+
+	if (typeof value === 'function') {
+		return `function ${value.name}`;
+	}
+
+	if (typeof value === 'object') {
+		const name: unknown = value.constructor?.name;
+		return typeof name === 'string' && name !== '' ? `an instance of ${name}` : inspect(value, { depth: -1 });
+	}
+
+	if (typeof value === 'string') {
+		const truncated = value.length > 28 ? `${value.slice(0, 25)}...` : value;
+		return `type string (${truncated.includes("'") ? JSON.stringify(truncated) : `'${truncated}'`})`;
+	}
+
+	return `type ${typeof value} (${inspect(value)})`;
+}
+
+function invalidArgTypeMessage(name: string, expected: string[] | string, actual: unknown) {
+	const types: string[] = [];
+	const instances: string[] = [];
+	const other: string[] = [];
+
+	for (const value of Array.isArray(expected) ? expected : [expected]) {
+		if (kTypes.includes(value)) {
+			types.push(value.toLowerCase());
+		} else if (classRegExp.test(value)) {
+			instances.push(value);
+		} else {
+			other.push(value);
+		}
+	}
+
+	// Outline the difference between plain objects and the allowed instances
+	if (instances.length > 0 && types.includes('object')) {
+		types.splice(types.indexOf('object'), 1);
+		instances.push('Object');
+	}
+
+	const parts: string[] = [];
+	if (types.length > 0) {
+		parts.push(`${types.length > 1 ? 'one of type' : 'of type'} ${formatList(types)}`);
+	}
+
+	if (instances.length > 0) {
+		parts.push(`an instance of ${formatList(instances)}`);
+	}
+
+	if (other.length > 1) {
+		parts.push(`one of ${formatList(other)}`);
+	} else if (other.length === 1) {
+		parts.push(`${other[0].toLowerCase() === other[0] ? '' : 'an '}${other[0]}`);
+	}
+
+	const subject = name.endsWith(' argument') ? name : `"${name}" ${name.includes('.') ? 'property' : 'argument'}`;
+
+	return `The ${subject} must be ${parts.join(' or ')}. Received ${determineSpecificType(actual)}`;
+}
+
+function addNumericalSeparator(value: string) {
+	let res = '';
+	let i = value.length;
+	const start = value.startsWith('-') ? 1 : 0;
+	for (; i >= start + 4; i -= 3) {
+		res = `_${value.slice(i - 3, i)}${res}`;
+	}
+
+	return `${value.slice(0, i)}${res}`;
+}
+
+function outOfRangeMessage(name: string, range: string, input: unknown) {
+	let received: string;
+	if (Number.isInteger(input) && Math.abs(input as number) > 2 ** 32) {
+		received = addNumericalSeparator(String(input));
+	} else if (typeof input === 'bigint') {
+		received = input > 2n ** 32n || input < -(2n ** 32n) ? addNumericalSeparator(String(input)) : String(input);
+		received += 'n';
+	} else {
+		received = inspect(input);
+	}
+
+	return `The value of "${name}" is out of range. It must be ${range}. Received ${received}`;
+}
+
+// The messages default to Node's; pass `message` to override them
+class InvalidArgTypeError extends TypeError {
+	public readonly code = 'ERR_INVALID_ARG_TYPE';
+
+	public constructor(
+		name: string,
+		expected: string[] | string,
+		actual: unknown,
+		message = invalidArgTypeMessage(name, expected, actual),
+	) {
+		super(message);
+	}
+}
+
+class OutOfRangeError extends RangeError {
+	public readonly code = 'ERR_OUT_OF_RANGE';
+
+	public constructor(name: string, range: string, input: unknown, message = outOfRangeMessage(name, range, input)) {
+		super(message);
+	}
+}
+
+class UnhandledError extends Error {
+	public readonly code = 'ERR_UNHANDLED_ERROR';
+
+	/**
+	 * The value that was emitted as the `'error'` event
+	 */
+	public context: unknown;
+
+	public constructor(
+		stringifiedError?: string,
+		message = stringifiedError === undefined ? 'Unhandled error.' : `Unhandled error. (${stringifiedError})`,
+	) {
+		super(message);
+	}
+}
+
 function validateListener(input: unknown): asserts input is (...args: unknown[]) => void {
 	if (typeof input !== 'function') {
-		throw new TypeError(`The listener argument must be a function. Received ${typeof input}`);
+		throw new InvalidArgTypeError(
+			'listener',
+			'function',
+			input,
+			`The listener argument must be a function. Received ${typeof input}`,
+		);
 	}
 }
 
@@ -382,7 +525,12 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 
 	public setMaxListeners(n: number): this {
 		if (typeof n !== 'number' || n < 0 || Number.isNaN(n)) {
-			throw new RangeError(`Expected to get a non-negative number for "setMaxListeners", got ${n} instead`);
+			throw new OutOfRangeError(
+				'n',
+				'a non-negative number',
+				n,
+				`Expected to get a non-negative number for "setMaxListeners", got ${n} instead`,
+			);
 		}
 
 		this._maxListeners = n;
@@ -509,8 +657,10 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			}
 
 			// Give some error to user
-			const err = new Error(`Unhandled 'error' event emitted, received ${stringifiedError}`);
-			// @ts-expect-error Add context to error too
+			const err = new UnhandledError(
+				stringifiedError,
+				`Unhandled 'error' event emitted, received ${stringifiedError}`,
+			);
 			err.context = er;
 
 			throw err; // Unhandled 'error' event
