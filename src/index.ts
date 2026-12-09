@@ -1014,6 +1014,33 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		return emitter.listenerCount(eventName);
 	}
 
+	public static getEventListeners<
+		EventMap extends {},
+		EventName extends keyof EventMap | keyof AsyncEventEmitterPredefinedEvents,
+	>(
+		emitter: AsyncEventEmitter<EventMap>,
+		eventName: EventName,
+	): AsyncEventEmitterListenerForEvent<AsyncEventEmitter<EventMap>, EventName>[];
+
+	public static getEventListeners<EventMap extends {}, EventName extends string | symbol>(
+		emitter: AsyncEventEmitter<EventMap>,
+		eventName: EventName,
+	): AsyncEventEmitterListenerForEvent<AsyncEventEmitter<EventMap>, EventName>[];
+
+	public static getEventListeners(emitter: AsyncEventEmitter<any>, eventName: string | symbol) {
+		// Unlike Node, EventTargets are rejected: their listeners are only reachable through Node internals
+		if (typeof emitter?.listeners !== 'function') {
+			throw new InvalidArgTypeError(
+				'emitter',
+				'EventEmitter',
+				emitter,
+				`The "emitter" argument must be an emitter with a listeners() method. EventTarget is not supported, as its listeners cannot be read. Received ${inspect(emitter)}`,
+			);
+		}
+
+		return emitter.listeners(eventName);
+	}
+
 	public static async once<
 		EventMap extends {},
 		EventName extends PropertyKey = keyof EventMap | keyof AsyncEventEmitterPredefinedEvents,
