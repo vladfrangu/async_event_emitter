@@ -1009,6 +1009,35 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 	 */
 	public static readonly captureRejectionSymbol: typeof kRejection = kRejection;
 
+	/**
+	 * Sets the max listeners limit on every given emitter, or the default limit when no emitters are given.
+	 * Unlike Node.js, `EventTarget`s are not supported and throw a `TypeError`
+	 */
+	public static setMaxListeners(
+		n: number = defaultMaxListeners,
+		...emitters: { setMaxListeners(n: number): unknown }[]
+	): void {
+		validateNumber(n, 'setMaxListeners', 0);
+
+		if (emitters.length === 0) {
+			defaultMaxListeners = n;
+			return;
+		}
+
+		for (const emitter of emitters) {
+			if (typeof emitter?.setMaxListeners !== 'function') {
+				throw new InvalidArgTypeError(
+					'eventTargets',
+					'EventEmitter',
+					emitter,
+					`Expected every target of "setMaxListeners" to be an emitter with a "setMaxListeners" method. EventTargets are not supported`,
+				);
+			}
+
+			emitter.setMaxListeners(n);
+		}
+	}
+
 	public static listenerCount<
 		EventMap extends {},
 		EventName extends PropertyKey = keyof EventMap | keyof AsyncEventEmitterPredefinedEvents,
