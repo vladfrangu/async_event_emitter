@@ -175,6 +175,20 @@ function validateAbortSignal(input: unknown): asserts input is AbortSignal | und
 	}
 }
 
+function validateWatermark(input: unknown, name: string): asserts input is number {
+	if (typeof input !== 'number') {
+		throw new InvalidArgTypeError(name, 'number', input);
+	}
+
+	if (!Number.isInteger(input)) {
+		throw new OutOfRangeError(name, 'an integer', input);
+	}
+
+	if (input < 1 || input > Number.MAX_SAFE_INTEGER) {
+		throw new OutOfRangeError(name, `>= 1 && <= ${Number.MAX_SAFE_INTEGER}`, input);
+	}
+}
+
 // Inspired from https://github.com/nodejs/node/blob/42ad967d68137df1a80a877e7b5ad56403fc157f/lib/internal/util.js#L397
 function spliceOne(list: unknown[], index: number) {
 	for (; index + 1 < list.length; index++) {
@@ -1177,25 +1191,25 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		emitter: AsyncEventEmitter<EventMap>,
 		eventName: EventName,
 		options?: AsyncEventEmitterOnOptions,
-	): AsyncGenerator<GetAsyncEventEmitterEventParameters<AsyncEventEmitter<EventMap>, EventName>, void>;
+	): AsyncEventEmitterOnIterator<GetAsyncEventEmitterEventParameters<AsyncEventEmitter<EventMap>, EventName>>;
 
 	public static on(
 		emitter: AsyncEventEmitter<any>,
 		eventName: string | symbol,
 		options?: AsyncEventEmitterOnOptions,
-	): AsyncGenerator<any[], void>;
+	): AsyncEventEmitterOnIterator<any[]>;
 
 	public static on(
 		emitter: EventTargetLike,
 		eventName: string,
 		options?: AsyncEventEmitterOnOptions,
-	): AsyncGenerator<any[], void>;
+	): AsyncEventEmitterOnIterator<any[]>;
 
 	public static on(
 		emitter: AsyncEventEmitter<any> | EventTargetLike,
 		eventName: string | symbol,
 		options: AsyncEventEmitterOnOptions = {},
-	): AsyncGenerator<any[], void> {
+	): AsyncEventEmitterOnIterator<any[]> {
 		validateObject(options, 'options');
 		const signal = options?.signal;
 		validateAbortSignal(signal);
@@ -1204,6 +1218,14 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			throw new AbortError(undefined, { cause: getReason(signal) });
 		}
 
+		const highWaterMark = options?.highWaterMark ?? Number.MAX_SAFE_INTEGER;
+		validateWatermark(highWaterMark, 'options.highWaterMark');
+		const lowWaterMark = options?.lowWaterMark ?? 1;
+		validateWatermark(lowWaterMark, 'options.lowWaterMark');
+
+		// Only emitters that implement pause() and resume() support watermarks, same as Node
+		const pausable = emitter as unknown as { pause(): void; resume(): void };
+
 		const unconsumedEvents = new FixedQueue<unknown[]>();
 		const unconsumedPromises = new FixedQueue<{
 			reject(reason?: unknown): void;
@@ -1211,6 +1233,8 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		}>();
 		let error: unknown = null;
 		let finished = false;
+		let paused = false;
+		let size = 0;
 		const closeEvents = options?.close ?? [];
 
 		const abortListener = () => {
@@ -1222,6 +1246,12 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			if (promise) {
 				promise.resolve(createIterResult(args, false));
 			} else {
+				size++;
+				if (!paused && size > highWaterMark) {
+					paused = true;
+					pausable.pause();
+				}
+
 				unconsumedEvents.push(args);
 			}
 		};
@@ -1238,6 +1268,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			}
 
 			finished = true;
+			paused = false;
 
 			const doneResult = createIterResult(undefined, true);
 			while (!unconsumedPromises.isEmpty()) {
@@ -1263,12 +1294,18 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			void closeHandler();
 		};
 
-		const iterator: AsyncGenerator<any[], void> = Object.setPrototypeOf(
+		const iterator: AsyncEventEmitterOnIterator<any[]> = Object.setPrototypeOf(
 			{
 				next() {
 					// First, we consume all unread events
 					const value = unconsumedEvents.shift();
 					if (value) {
+						size--;
+						if (paused && size < lowWaterMark) {
+							pausable.resume();
+							paused = false;
+						}
+
 						return Promise.resolve(createIterResult(value, false));
 					}
 
@@ -1309,6 +1346,21 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 
 				[Symbol.asyncIterator]() {
 					return this;
+				},
+
+				[kWatermarkData]: {
+					get size() {
+						return size;
+					},
+					get low() {
+						return lowWaterMark;
+					},
+					get high() {
+						return highWaterMark;
+					},
+					get isPaused() {
+						return paused;
+					},
 				},
 			},
 			AsyncIteratorPrototype,
@@ -1405,6 +1457,39 @@ export interface AsyncEventEmitterOnOptions extends AbortableMethods {
 	 * Names of events that end the iteration
 	 */
 	close?: readonly (string | symbol)[];
+	/**
+	 * The emitter's `pause()` is called once more than this many events are buffered.
+	 * Only supported on emitters that implement `pause()` and `resume()`.
+	 * @default Number.MAX_SAFE_INTEGER
+	 */
+	highWaterMark?: number;
+	/**
+	 * The emitter's `resume()` is called once fewer than this many events are buffered.
+	 * Only supported on emitters that implement `pause()` and `resume()`.
+	 * @default 1
+	 */
+	lowWaterMark?: number;
+}
+
+/**
+ * The key under which the iterator returned by {@link AsyncEventEmitter.on} exposes its buffer state.
+ * Same symbol as Node's `events.on`.
+ */
+export const kWatermarkData: unique symbol = Symbol.for('nodejs.watermarkData') as any;
+
+export interface AsyncEventEmitterWatermarkData {
+	/** The number of buffered, unread events */
+	readonly size: number;
+	/** The low watermark */
+	readonly low: number;
+	/** The high watermark */
+	readonly high: number;
+	/** Whether the emitter is currently paused by the watermark controller */
+	readonly isPaused: boolean;
+}
+
+export interface AsyncEventEmitterOnIterator<Value> extends AsyncGenerator<Value, void> {
+	readonly [kWatermarkData]: AsyncEventEmitterWatermarkData;
 }
 
 // @ts-ignore Not all paths returning is fine just fine:tm:
