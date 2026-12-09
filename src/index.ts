@@ -657,10 +657,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			}
 
 			// Give some error to user
-			const err = new UnhandledError(
-				stringifiedError,
-				`Unhandled 'error' event emitted, received ${stringifiedError}`,
-			);
+			const err = new UnhandledError(stringifiedError);
 			err.context = er;
 
 			throw err; // Unhandled 'error' event
