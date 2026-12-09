@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-types */
 /* eslint-disable @typescript-eslint/dot-notation */
 import { inspect } from 'node-inspect-extracted';
+import { FixedQueue } from './FixedQueue';
 
 // Inspired from https://github.com/nodejs/node/blob/v26.15.0/lib/internal/errors.js
 const kTypes = ['string', 'function', 'number', 'object', 'Function', 'Object', 'boolean', 'bigint', 'symbol'];
@@ -1203,8 +1204,11 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			throw new AbortError(undefined, { cause: getReason(signal) });
 		}
 
-		const unconsumedEvents: unknown[][] = [];
-		const unconsumedPromises: { resolve: (value?: unknown) => void; reject: (reason?: unknown) => void }[] = [];
+		const unconsumedEvents = new FixedQueue<unknown[]>();
+		const unconsumedPromises = new FixedQueue<{
+			reject(reason?: unknown): void;
+			resolve(value?: unknown): void;
+		}>();
 		let error: unknown = null;
 		let finished = false;
 		const closeEvents = options?.close ?? [];
@@ -1236,8 +1240,8 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			finished = true;
 
 			const doneResult = createIterResult(undefined, true);
-			for (const promise of unconsumedPromises) {
-				promise.resolve(doneResult);
+			while (!unconsumedPromises.isEmpty()) {
+				unconsumedPromises.shift()!.resolve(doneResult);
 			}
 
 			return Promise.resolve(doneResult);

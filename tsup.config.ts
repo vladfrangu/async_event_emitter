@@ -20,7 +20,8 @@ const sharedConfig: Options = {
 	},
 	splitting: false,
 	keepNames: true,
-	dts: true,
+	// `composite` makes the dts build reject every file but the entry
+	dts: { compilerOptions: { composite: false } },
 	sourcemap: true,
 	treeshake: false,
 	outDir: 'dist',
