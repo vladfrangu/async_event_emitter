@@ -821,9 +821,25 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			}
 		};
 
-		const errorHandler = (err: unknown) => {
+		const closeHandler = () => {
+			emitter.off(eventName, eventHandler);
+			emitter.off('error', errorHandler);
+
+			if (signal) {
+				eventTargetAgnosticRemoveListener(signal, 'abort', abortListener);
+			}
+
 			finished = true;
 
+			const doneResult = createIterResult(undefined, true);
+			for (const promise of unconsumedPromises) {
+				promise.resolve(doneResult);
+			}
+
+			return Promise.resolve(doneResult);
+		};
+
+		const errorHandler = (err: unknown) => {
 			const toError = unconsumedPromises.shift();
 
 			if (toError) {
@@ -832,7 +848,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 				error = err;
 			}
 
-			void iterator.return();
+			void closeHandler();
 		};
 
 		const iterator: AsyncGenerator<any[], void> = Object.setPrototypeOf(
@@ -866,21 +882,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 				},
 
 				return() {
-					emitter.off(eventName, eventHandler);
-					emitter.off('error', errorHandler);
-
-					if (signal) {
-						eventTargetAgnosticRemoveListener(signal, 'abort', abortListener);
-					}
-
-					finished = true;
-
-					const doneResult = createIterResult(undefined, true);
-					for (const promise of unconsumedPromises) {
-						promise.resolve(doneResult);
-					}
-
-					return Promise.resolve(doneResult);
+					return closeHandler();
 				},
 
 				throw(err: unknown) {
@@ -890,9 +892,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 						);
 					}
 
-					error = err;
-					emitter.off(eventName, eventHandler);
-					emitter.off('error', errorHandler);
+					errorHandler(err);
 				},
 
 				[Symbol.asyncIterator]() {
