@@ -221,7 +221,7 @@ function identicalSequenceRange(a: unknown[], b: unknown[]): [number, number] {
 	return [0, 0];
 }
 
-function enhanceStackTrace(this: AsyncEventEmitter<any>, err: Error, own: Error) {
+function enhanceStackTrace(this: AsyncEventEmitter<any>, stack: string, own: Error) {
 	let ctorInfo = '';
 	try {
 		const { name } = this.constructor;
@@ -231,7 +231,7 @@ function enhanceStackTrace(this: AsyncEventEmitter<any>, err: Error, own: Error)
 	}
 	const sep = `\nEmitted 'error' event${ctorInfo} at:\n`;
 
-	const errStack = err.stack!.split('\n').slice(1);
+	const errStack = stack.split('\n').slice(1);
 	const ownStack = own.stack!.split('\n').slice(1);
 
 	const { 0: len, 1: off } = identicalSequenceRange(ownStack, errStack);
@@ -239,7 +239,69 @@ function enhanceStackTrace(this: AsyncEventEmitter<any>, err: Error, own: Error)
 		ownStack.splice(off + 1, len - 2, '    [... lines matching original stack trace ...]');
 	}
 
-	return err.stack + sep + ownStack.join('\n');
+	return stack + sep + ownStack.join('\n');
+}
+
+interface StackState {
+	emitter: AsyncEventEmitter<any>;
+	enhanced?: string;
+	get: () => unknown;
+	original: () => unknown;
+	own: Error;
+}
+
+const stackStates = new WeakMap<Error, StackState>();
+
+// Node enhances the stack only when the error goes uncaught. That hook is internal to Node,
+// so the trailer is built the first time `stack` is read instead.
+function deferStackEnhancement(emitter: AsyncEventEmitter<any>, err: Error, own: Error) {
+	const previous = stackStates.get(err);
+	const descriptor = Object.getOwnPropertyDescriptor(err, 'stack');
+
+	// Emitted again before anyone read the stack: the latest emit wins
+	if (previous && descriptor?.get === previous.get) {
+		previous.emitter = emitter;
+		previous.own = own;
+		return;
+	}
+
+	let original: () => unknown;
+	if (previous?.enhanced !== undefined && descriptor?.value === previous.enhanced) {
+		// Already enhanced by an earlier emit: start over from the original stack
+		({ original } = previous);
+	} else if (descriptor?.get) {
+		// Recent V8 exposes `stack` as an own accessor, which keeps the original stack unformatted
+		original = descriptor.get.bind(err);
+	} else {
+		const { stack } = err;
+		original = () => stack;
+	}
+
+	const define = (value: unknown) =>
+		Object.defineProperty(err, 'stack', { value, writable: true, configurable: true });
+
+	const state: StackState = {
+		emitter,
+		own,
+		original,
+		get: () => {
+			let stack = original();
+			if (typeof stack === 'string') {
+				try {
+					state.enhanced = enhanceStackTrace.call(state.emitter, stack, state.own);
+					stack = state.enhanced;
+				} catch {
+					// Continue regardless of error
+				}
+			}
+
+			define(stack);
+			return stack;
+		},
+	};
+
+	Object.defineProperty(err, 'stack', { get: state.get, set: define, configurable: true });
+	stackStates.set(err, state);
 }
 
 interface InternalEventMap extends Array<Listener> {
@@ -671,10 +733,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 					const capture = {};
 					// eslint-disable-next-line @typescript-eslint/unbound-method
 					Error.captureStackTrace(capture, AsyncEventEmitter.prototype.emit);
-					Object.defineProperty(er, 'stack', {
-						value: enhanceStackTrace.call(this, er, capture as Error),
-						configurable: true,
-					});
+					deferStackEnhancement(this, er, capture as Error);
 				} catch {
 					// Continue regardless of error
 				}
