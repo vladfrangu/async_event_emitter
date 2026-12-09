@@ -1095,7 +1095,13 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 	): AsyncGenerator<any[], void>;
 
 	public static on(
-		emitter: AsyncEventEmitter<any>,
+		emitter: EventTargetLike,
+		eventName: string,
+		options?: AbortableMethods,
+	): AsyncGenerator<any[], void>;
+
+	public static on(
+		emitter: AsyncEventEmitter<any> | EventTargetLike,
 		eventName: string | symbol,
 		options: AbortableMethods = {},
 	): AsyncGenerator<any[], void> {
@@ -1125,8 +1131,8 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		};
 
 		const closeHandler = () => {
-			emitter.off(eventName, eventHandler);
-			emitter.off('error', errorHandler);
+			eventTargetAgnosticRemoveListener(emitter, eventName, eventHandler);
+			eventTargetAgnosticRemoveListener(emitter, 'error', errorHandler);
 
 			if (signal) {
 				eventTargetAgnosticRemoveListener(signal, 'abort', abortListener);
@@ -1205,9 +1211,10 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			AsyncIteratorPrototype,
 		);
 
-		emitter.on(eventName, eventHandler);
-		if (eventName !== 'error') {
-			emitter.on('error', errorHandler);
+		eventTargetAgnosticAddListener(emitter, eventName, eventHandler);
+		// An EventTarget has no 'error' semantics, so only emitters get the listener
+		if (eventName !== 'error' && typeof (emitter as AsyncEventEmitter<any>).on === 'function') {
+			eventTargetAgnosticAddListener(emitter, 'error', errorHandler);
 		}
 
 		if (signal) {
@@ -1268,6 +1275,14 @@ export interface Listener<Args extends any[] = any[]> {
 
 export interface AbortableMethods {
 	signal?: AbortSignal;
+}
+
+/**
+ * The subset of `EventTarget` the static `on` relies on
+ */
+export interface EventTargetLike {
+	addEventListener(type: string, listener: (...args: any[]) => void, options?: { once?: boolean }): void;
+	removeEventListener(type: string, listener: (...args: any[]) => void): void;
 }
 
 // @ts-ignore Not all paths returning is fine just fine:tm:
