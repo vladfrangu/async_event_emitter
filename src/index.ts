@@ -469,23 +469,6 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		return this;
 	}
 
-	public on<K extends keyof Events | keyof AsyncEventEmitterPredefinedEvents>(
-		eventName: K,
-		listener: AsyncEventEmitterListenerForEvent<AsyncEventEmitter<Events>, K>,
-	): this;
-
-	public on<K extends string | symbol>(
-		eventName: K,
-		listener: AsyncEventEmitterListenerForEvent<AsyncEventEmitter<Events>, K>,
-	): this;
-
-	public on<K extends string | symbol>(
-		eventName: K,
-		listener: AsyncEventEmitterListenerForEvent<AsyncEventEmitter<Events>, K>,
-	): this {
-		return this.addListener(eventName, listener);
-	}
-
 	public once<K extends keyof Events | keyof AsyncEventEmitterPredefinedEvents>(
 		eventName: K,
 		listener: AsyncEventEmitterListenerForEvent<AsyncEventEmitter<Events>, K>,
@@ -502,9 +485,8 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 	): this {
 		validateListener(listener);
 
-		const wrapped = this._wrapListener(eventName, listener, true);
-
-		this._addListener(eventName, wrapped, false);
+		// Registers through `on`, like Node, so subclass overrides see it
+		this.on(eventName, this._wrapListener(eventName, listener, true) as typeof listener);
 
 		return this;
 	}
@@ -582,23 +564,6 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		}
 
 		return this;
-	}
-
-	public off<K extends keyof Events | keyof AsyncEventEmitterPredefinedEvents>(
-		eventName: K,
-		listener: AsyncEventEmitterListenerForEvent<AsyncEventEmitter<Events>, K>,
-	): this;
-
-	public off<K extends string | symbol>(
-		eventName: K,
-		listener: AsyncEventEmitterListenerForEvent<AsyncEventEmitter<Events>, K>,
-	): this;
-
-	public off<K extends string | symbol>(
-		eventName: K,
-		listener: AsyncEventEmitterListenerForEvent<AsyncEventEmitter<Events>, K>,
-	): this {
-		return this.removeListener(eventName, listener);
 	}
 
 	public removeAllListeners<K extends keyof Events | keyof AsyncEventEmitterPredefinedEvents>(event: K): this;
@@ -914,9 +879,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 	): this {
 		validateListener(listener);
 
-		const wrapped = this._wrapListener(eventName, listener, true);
-
-		this._addListener(eventName, wrapped, true);
+		this.prependListener(eventName, this._wrapListener(eventName, listener, true) as typeof listener);
 
 		return this;
 	}
@@ -1254,6 +1217,34 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		return iterator;
 	}
 }
+
+// Like Node, `on` and `off` are the same functions as `addListener` and `removeListener`
+export interface AsyncEventEmitter<Events extends {} = {}> {
+	on<K extends keyof Events | keyof AsyncEventEmitterPredefinedEvents>(
+		eventName: K,
+		listener: AsyncEventEmitterListenerForEvent<AsyncEventEmitter<Events>, K>,
+	): this;
+
+	on<K extends string | symbol>(
+		eventName: K,
+		listener: AsyncEventEmitterListenerForEvent<AsyncEventEmitter<Events>, K>,
+	): this;
+
+	off<K extends keyof Events | keyof AsyncEventEmitterPredefinedEvents>(
+		eventName: K,
+		listener: AsyncEventEmitterListenerForEvent<AsyncEventEmitter<Events>, K>,
+	): this;
+
+	off<K extends string | symbol>(
+		eventName: K,
+		listener: AsyncEventEmitterListenerForEvent<AsyncEventEmitter<Events>, K>,
+	): this;
+}
+
+/* eslint-disable @typescript-eslint/unbound-method */
+AsyncEventEmitter.prototype.on = AsyncEventEmitter.prototype.addListener;
+AsyncEventEmitter.prototype.off = AsyncEventEmitter.prototype.removeListener;
+/* eslint-enable @typescript-eslint/unbound-method */
 
 export interface AsyncEventEmitterPredefinedEvents {
 	newListener: [eventName: string | symbol, listener: (...args: any[]) => void];
