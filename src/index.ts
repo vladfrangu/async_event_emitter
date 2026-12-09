@@ -320,12 +320,14 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 
 	public removeAllListeners(event?: string | symbol | undefined): this;
 
-	public removeAllListeners(event?: string | symbol | undefined): this {
+	public removeAllListeners(event: string | symbol): this {
 		const events = this._events;
+		// Like Node, only a call with no arguments removes everything, an explicit undefined is an event name
+		const removeAll = arguments.length === 0;
 
 		// Not listening for removeListener, no need to emit
 		if (events.removeListener === undefined) {
-			if (!event) {
+			if (removeAll) {
 				this._events = { __proto__: null } as Record<
 					keyof Events | keyof AsyncEventEmitterPredefinedEvents,
 					InternalEventMap
@@ -346,7 +348,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		}
 
 		// Emit removeListener for all listeners on all events
-		if (!event) {
+		if (removeAll) {
 			for (const key of Reflect.ownKeys(events) as (keyof Events | keyof AsyncEventEmitterPredefinedEvents)[]) {
 				if (key === 'removeListener') {
 					continue;
