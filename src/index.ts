@@ -464,6 +464,8 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			if (eventList.length === 0) {
 				delete events[eventName];
 				--this._eventCount;
+			} else if (eventList.length === 1) {
+				[events[eventName]] = eventList;
 			}
 
 			if (events.removeListener !== undefined) {
