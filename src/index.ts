@@ -243,7 +243,33 @@ function enhanceStackTrace(this: AsyncEventEmitter<any>, err: Error, own: Error)
 }
 
 interface InternalEventMap extends Array<Listener> {
+	/**
+	 * Number of `emit` calls currently iterating this array
+	 */
+	_emitting: number;
 	_hasWarnedAboutMaxListeners?: boolean;
+}
+
+// Inspired from https://github.com/nodejs/node/blob/v26.15.0/lib/events.js#L907
+function ensureMutableListenerArray(
+	events: Record<PropertyKey, Listener | InternalEventMap>,
+	eventName: PropertyKey,
+	handlers: InternalEventMap,
+): InternalEventMap {
+	if (handlers._emitting === 0) {
+		return handlers;
+	}
+
+	// A running emit is iterating this array, so mutate a copy instead
+	const copy = arrayClone(handlers);
+	copy._emitting = 0;
+	if (handlers._hasWarnedAboutMaxListeners) {
+		copy._hasWarnedAboutMaxListeners = true;
+	}
+
+	events[eventName] = copy;
+
+	return copy;
 }
 
 type InternalGetAsyncEventEmitterEventParameters<
@@ -392,7 +418,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		validateListener(listener);
 
 		const events = this._events;
-		const eventList = events[eventName];
+		let eventList = events[eventName];
 
 		if (eventList === undefined) {
 			return this;
@@ -415,6 +441,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 				}
 			}
 		} else if (typeof eventList !== 'function') {
+			eventList = ensureMutableListenerArray(events, eventName, eventList);
 			let position = -1;
 
 			for (let i = eventList.length - 1; i >= 0; i--) {
@@ -680,16 +707,20 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 				handleMaybeAsync(this, result);
 			}
 		} else {
+			// on/removeListener copy the array while this is above 0, so it is safe to iterate it directly
 			const len = handlers.length;
-			const listeners = arrayClone(handlers as InternalEventMap);
+			handlers._emitting++;
+			try {
+				for (let i = 0; i < len; ++i) {
+					// We call all listeners regardless of the result, as we already handle possible error emits in the wrapped func
+					const result = handlers[i].apply(this, args);
 
-			for (let i = 0; i < len; ++i) {
-				// We call all listeners regardless of the result, as we already handle possible error emits in the wrapped func
-				const result = listeners[i].apply(this, args);
-
-				if (result !== undefined && result !== null) {
-					handleMaybeAsync(this, result);
+					if (result !== undefined && result !== null) {
+						handleMaybeAsync(this, result);
+					}
 				}
+			} finally {
+				handlers._emitting--;
 			}
 		}
 
@@ -801,13 +832,18 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			++this._eventCount;
 		} else if (typeof existing === 'function') {
 			// Adding the second element, need to change to array.
+			const list = (prepend ? [wrappedListener, existing] : [existing, wrappedListener]) as InternalEventMap;
+			list._emitting = 0;
 			// eslint-disable-next-line no-multi-assign
-			existing = this._events[eventName] = prepend ? [wrappedListener, existing] : [existing, wrappedListener];
+			existing = this._events[eventName] = list;
 			// If we've already got an array, just append.
-		} else if (prepend) {
-			existing.unshift(wrappedListener);
 		} else {
-			existing.push(wrappedListener);
+			existing = ensureMutableListenerArray(this._events, eventName, existing);
+			if (prepend) {
+				existing.unshift(wrappedListener);
+			} else {
+				existing.push(wrappedListener);
+			}
 		}
 
 		// A lone listener is stored as a function, whose length is its arity
