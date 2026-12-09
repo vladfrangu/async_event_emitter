@@ -383,6 +383,9 @@ const kCapturePromiseRejections = Symbol.for('async-event-emitter.ts-capture-pro
 
 let defaultMaxListeners = 10;
 
+// Registry symbol, so duplicate copies of the package (CJS + ESM) share it. Node's own symbol is not shareable.
+const kErrorMonitor: unique symbol = Symbol.for('async-event-emitter.ts-error-monitor');
+
 export class AsyncEventEmitter<Events extends {} = {}> {
 	/**
 	 * This field doesn't actually exist, it's just a way to make TS properly infer the events from classes that extend AsyncEventEmitter
@@ -715,6 +718,10 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 
 		const events = this._events;
 		if (events !== undefined) {
+			if (doError && events[kErrorMonitor] !== undefined) {
+				(this as AsyncEventEmitter<any>).emit(kErrorMonitor, ...args);
+			}
+
 			doError = doError && events.error === undefined;
 		} else if (!doError) {
 			return false;
@@ -962,6 +969,12 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		defaultMaxListeners = n;
 	}
 
+	/**
+	 * Listeners for this event see every `'error'` emit before the regular `'error'` listeners run.
+	 * They do not count as error handlers, so an `'error'` emit without a regular listener still throws.
+	 */
+	public static readonly errorMonitor: typeof kErrorMonitor = kErrorMonitor;
+
 	public static listenerCount<
 		EventMap extends {},
 		EventName extends PropertyKey = keyof EventMap | keyof AsyncEventEmitterPredefinedEvents,
@@ -1180,6 +1193,7 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 export interface AsyncEventEmitterPredefinedEvents {
 	newListener: [eventName: string | symbol, listener: (...args: any[]) => void];
 	removeListener: [eventName: string | symbol, listener: (...args: any[]) => void];
+	[kErrorMonitor]: [error: any, ...args: any[]];
 }
 
 interface WrappedOnceState<Args extends unknown[] = unknown[]> {
