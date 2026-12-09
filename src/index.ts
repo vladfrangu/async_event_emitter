@@ -1029,8 +1029,11 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 		options?: AbortableMethods,
 	): Promise<any[]>;
 
+	public static async once(emitter: EventTargetLike, eventName: string, options?: AbortableMethods): Promise<any[]>;
+
 	public static async once(
-		emitter: AsyncEventEmitter<any>,
+		// Loosely typed so the emitter-only error listener needs no narrowing
+		emitter: any,
 		eventName: string | symbol,
 		options: AbortableMethods = {},
 	) {
@@ -1053,7 +1056,9 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 			};
 
 			const resolver = (...args: any[]) => {
-				emitter.removeListener('error', errorListener);
+				if (typeof emitter.removeListener === 'function') {
+					emitter.removeListener('error', errorListener);
+				}
 
 				if (signal) {
 					eventTargetAgnosticRemoveListener(signal, 'abort', abortListener);
@@ -1062,9 +1067,14 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 				resolve(args as any[]);
 			};
 
-			emitter.once(eventName, resolver);
-			if (eventName !== 'error') {
-				emitter.once('error', errorListener);
+			if (typeof emitter.once === 'function') {
+				emitter.once(eventName, resolver);
+				if (eventName !== 'error') {
+					emitter.once('error', errorListener);
+				}
+			} else {
+				// An EventTarget has no 'error' semantics, so only the event itself is listened to
+				emitter.addEventListener(eventName, resolver, { once: true });
 			}
 
 			const abortListener = () => {
@@ -1271,6 +1281,14 @@ export interface Listener<Args extends any[] = any[]> {
 	(...args: Args): void;
 	listener?: (...args: Args) => void;
 	// _hasWarnedAboutMaxListeners?: boolean;
+}
+
+/**
+ * Structural type for a web `EventTarget`, so the package does not depend on DOM or Node typings
+ */
+export interface EventTargetLike {
+	addEventListener(type: string, listener: (...args: any[]) => void, options?: { once?: boolean }): any;
+	removeEventListener(type: string, listener: (...args: any[]) => void): any;
 }
 
 export interface AbortableMethods {
