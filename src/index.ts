@@ -162,10 +162,9 @@ function validateNumber(input: unknown, name: string, min: number): asserts inpu
 }
 
 function validateAbortSignal(input: unknown): asserts input is AbortSignal | undefined {
-	// Only validate that the signal is a signal if its defined
-	if (input && !(input instanceof AbortSignal)) {
-		// eslint-disable-next-line @typescript-eslint/no-base-to-string
-		throw new TypeError(`The signal option must be an AbortSignal. Received ${input}`);
+	// Duck-typed like Node, so polyfilled and cross-realm signals pass
+	if (input !== undefined && (input === null || typeof input !== 'object' || !('aborted' in input))) {
+		throw new InvalidArgTypeError('options.signal', 'AbortSignal', input);
 	}
 }
 
