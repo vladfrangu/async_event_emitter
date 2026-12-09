@@ -386,7 +386,31 @@ let defaultMaxListeners = 10;
 // Registry symbol, so duplicate copies of the package (CJS + ESM) share it. Node's own symbol is not shareable.
 const kErrorMonitor: unique symbol = Symbol.for('async-event-emitter.ts-error-monitor');
 
+let defaultCaptureRejections = true;
+
+export interface AsyncEventEmitterOptions {
+	/**
+	 * Whether rejections from async listeners are caught and routed to the `error` event.
+	 * When `false`, returned promises are left untouched, so {@link AsyncEventEmitter.waitForAllListenersToComplete} does not track them.
+	 *
+	 * @default AsyncEventEmitter.captureRejections
+	 */
+	captureRejections?: boolean | undefined;
+}
+
 export class AsyncEventEmitter<Events extends {} = {}> {
+	/**
+	 * The default `captureRejections` value for new emitters. Unlike Node.js, this defaults to `true`.
+	 */
+	public static get captureRejections(): boolean {
+		return defaultCaptureRejections;
+	}
+
+	public static set captureRejections(value: boolean) {
+		validateBoolean(value, 'AsyncEventEmitter.captureRejections');
+		defaultCaptureRejections = value;
+	}
+
 	/**
 	 * This field doesn't actually exist, it's just a way to make TS properly infer the events from classes that extend AsyncEventEmitter
 	 */
@@ -401,7 +425,18 @@ export class AsyncEventEmitter<Events extends {} = {}> {
 	private _internalPromiseMap: Map<string, Promise<void>> = new Map();
 	private _wrapperId = 0n;
 
-	private [kCapturePromiseRejections] = true;
+	private [kCapturePromiseRejections]: boolean;
+
+	public constructor(options?: AsyncEventEmitterOptions) {
+		const capture = options?.captureRejections;
+
+		if (capture === undefined) {
+			this[kCapturePromiseRejections] = defaultCaptureRejections;
+		} else {
+			validateBoolean(capture, 'options.captureRejections');
+			this[kCapturePromiseRejections] = capture;
+		}
+	}
 
 	public addListener<K extends keyof Events | keyof AsyncEventEmitterPredefinedEvents>(
 		eventName: K,
@@ -1296,6 +1331,12 @@ export class AbortError extends Error {
 	}
 }
 
+function validateBoolean(value: unknown, name: string): asserts value is boolean {
+	if (typeof value !== 'boolean') {
+		throw new InvalidArgTypeError(name, 'boolean', value);
+	}
+}
+
 function handleMaybeAsync(emitter: AsyncEventEmitter<any>, result: any) {
 	if (!emitter[kCapturePromiseRejections]) {
 		return;
@@ -1329,11 +1370,12 @@ function handleMaybeAsync(emitter: AsyncEventEmitter<any>, result: any) {
 function emitErrorFromRejectionHandler(emitter: AsyncEventEmitter<any>, error: any) {
 	// Emit on next tick
 	setTimeout(() => {
+		const previous = emitter[kCapturePromiseRejections];
 		try {
 			emitter[kCapturePromiseRejections] = false;
 			emitter.emit('error', error);
 		} finally {
-			emitter[kCapturePromiseRejections] = true;
+			emitter[kCapturePromiseRejections] = previous;
 		}
 	}, 0);
 }
